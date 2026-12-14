@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 mod connection_state;
 mod message;
 
@@ -6,6 +7,7 @@ use self::connection_state::ConnectionState;
 pub use self::message::client::raw::faction_id;
 pub use self::message::{client, server};
 
+use session::{Account, SessionStore};
 use vostok::network_client::TcpClient;
 
 use std::ffi::CStr;
@@ -23,7 +25,7 @@ pub struct ServerState {
 }
 
 impl ServerState {
-    pub fn run(self: Arc<Self>, tcp_client: TcpClient) -> ! {
+    pub fn run(self: Arc<Self>, store: Arc<SessionStore>, tcp_client: TcpClient) -> ! {
         let mut tcp_client = tcp_client;
 
         let message = tcp_client.read::<client::Message>().unwrap();
@@ -36,7 +38,19 @@ impl ServerState {
             .unwrap();
         log::info!("Connected to client: {session_id}");
 
-        let mut state = ConnectionState::new_dummy(session_id);
+        // Resolve the account this session belongs to. Falls back to a default
+        // account when the session is unknown (e.g. the lobby run standalone,
+        // without the login server having populated the store).
+        let mut state = match store.account_for_session(session_id) {
+            Some(account) => ConnectionState::from_account(session_id, &account.lock().unwrap()),
+            None => {
+                log::warn!("Unknown session {session_id:#x}; using a default account");
+                ConnectionState::from_account(
+                    session_id,
+                    &Account::new_dummy(1, "dummy_name".to_string()),
+                )
+            }
+        };
 
         loop {
             let message = match tcp_client.read::<client::Message>() {
@@ -47,7 +61,7 @@ impl ServerState {
                     panic!()
                 }
             };
-            let Some(response) = self.handle_client_message(&mut state, message) else {
+            let Some(response) = self.handle_client_message(&store, &mut state, message) else {
                 continue;
             };
             tcp_client.send(response).unwrap();
@@ -56,16 +70,62 @@ impl ServerState {
 
     pub fn handle_client_message(
         &self,
+        store: &SessionStore,
         connection_state: &mut ConnectionState,
         msg: client::Message,
     ) -> Option<server::Message> {
         log::debug!("[writer] Received {msg:?}");
 
         match msg {
-            client::Message::ReadyForMatch { profile_id: _ } => {
+            client::Message::ReadyForMatch { profile_id } => {
+                let Some(selected_profile) = connection_state
+                    .profile_contents
+                    .iter()
+                    .find(|profile| profile.profile_id == profile_id)
+                    .copied()
+                else {
+                    log::warn!(
+                        "Session {:#x} selected unknown profile {profile_id}",
+                        connection_state.session_id
+                    );
+                    return Some(server::Message::OperationDenied(
+                        server::Operation::Inventory,
+                    ));
+                };
+                use survarium::player_profile::raw::profile_slot_enum;
+                if [
+                    profile_slot_enum::weapon1_slot,
+                    profile_slot_enum::weapon2_slot,
+                ]
+                .into_iter()
+                .all(|slot| selected_profile.slots[slot].id == 0)
+                {
+                    log::warn!(
+                        "Session {:#x} selected a profile without a weapon",
+                        connection_state.session_id
+                    );
+                    return Some(server::Message::OperationDenied(
+                        server::Operation::Inventory,
+                    ));
+                }
+
+                // Place this session into a match (balancing teams) and tell the
+                // client where to go. Persist the edited profiles and selected
+                // loadout so the match server spawns exactly what the user chose.
+                let assignment = store.ready_for_match(
+                    connection_state.session_id,
+                    selected_profile,
+                    &connection_state.profile_contents,
+                );
+                log::info!(
+                    "Session {:#x} -> match {:#x} team {}",
+                    connection_state.session_id,
+                    assignment.match_id,
+                    assignment.team_id
+                );
                 Some(server::Message::ConnectToMatchServer {
-                    match_id: 0x123,
-                    team_id: 0x1,
+                    match_id: assignment.match_id,
+                    team_id: assignment.team_id,
                 })
             }
 
@@ -105,10 +165,16 @@ impl ServerState {
                             profile_contents.slots[from_slot] =
                                 survarium::player_profile::raw::inventory_item_instance::default();
                         }
-                        _ => {
-                            return Some(server::Message::OperationDenied(
-                                server::Operation::Inventory,
-                            ));
+                        client::EquipKind::Move { from_slot, to_slot } => {
+                            let item = profile_contents.slots[from_slot];
+                            if item.id == 0 {
+                                return Some(server::Message::OperationDenied(
+                                    server::Operation::Inventory,
+                                ));
+                            }
+                            profile_contents.slots[from_slot] =
+                                survarium::player_profile::raw::inventory_item_instance::default();
+                            profile_contents.slots[to_slot] = item;
                         }
                     }
                 }
@@ -362,5 +428,36 @@ impl ServerState {
             add_profile_cost: 200,
             rename_account_cost: 300,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use survarium::player_profile::raw::profile_slot_enum;
+
+    #[test]
+    fn ready_for_match_preserves_the_chosen_lobby_loadout() {
+        let store = SessionStore::new();
+        let account = Account::new_dummy(1, "demo_player".to_owned());
+        let mut connection = ConnectionState::from_account(0xDD00, &account);
+        let selected_id = connection.profile_contents[1].profile_id;
+        connection.profile_contents[1].slots[profile_slot_enum::weapon1_slot].dict_id = 55;
+
+        let response = ServerState::new_dummy().handle_client_message(
+            &store,
+            &mut connection,
+            client::Message::ReadyForMatch {
+                profile_id: selected_id,
+            },
+        );
+
+        assert!(matches!(
+            response,
+            Some(server::Message::ConnectToMatchServer { .. })
+        ));
+        let selected = store.selected_profile(0xDD00).unwrap();
+        assert_eq!(selected.profile_id, selected_id);
+        assert_eq!(selected.slots[profile_slot_enum::weapon1_slot].dict_id, 55);
     }
 }

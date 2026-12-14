@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 pub mod client_message;
 pub mod server_message;
 
@@ -8,6 +9,27 @@ pub use client_message::{
 pub use server_message::{
     ServerGameMessage, ServerGameMessageKind, ServerMessage, ServerMessageKind,
 };
+
+pub const CLIENT_PLAYER_HIT_VERSION: u8 = 1;
+pub const MAX_HIT_STRING_LENGTH: usize = 15;
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct PlayerHit {
+    pub hit_initiator: u8,
+    pub being_hit: u8,
+    pub body_part: String,
+    pub damage_type: String,
+    pub amount: f32,
+    pub armor_piercing: f32,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct PlayerKill {
+    pub victim_id: u8,
+    pub killer_id: u8,
+    pub is_headshot: bool,
+    pub item_dict_id: u32,
+}
 
 pub mod raw {
     #![expect(non_camel_case_types)]
