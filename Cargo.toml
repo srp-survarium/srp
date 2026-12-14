@@ -11,6 +11,7 @@ members = [
   "servers/match-server",
   "servers/match-server-021d",
   "servers/match-server-026",
+  "servers/match-server-boot",
   "servers/srp",
 
   "scripts/binary-config-cli",      # Parser for binary config files

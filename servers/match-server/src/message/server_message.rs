@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use survarium::player_input::{
-    player, player_input, player_inventory_slot, player_stamina, player_state, weapon_core,
-    weapon_core_state, weapon_state,
+    affect_event_type_enum, hit_affects_type_enum, player, player_input, player_inventory_slot,
+    player_stamina, player_state, weapon_core, weapon_core_state, weapon_state,
 };
-use survarium::player_profile::raw::player_profile;
+use survarium::player_profile::raw::{player_profile, profile_slot_enum};
+use vostok::math::float3;
 use vostok::network_client::NetworkResponse;
 use vostok::network_packet::Packet;
 use vostok::serde::Serialize;
@@ -39,6 +40,7 @@ pub struct ServerGameMessage {
     pub game_message: ServerGameMessageKind,
 }
 
+#[expect(dead_code)]
 #[derive(Debug, PartialEq, Clone)]
 pub enum ServerGameMessageKind {
     ConnectionSuccessful,
@@ -74,7 +76,55 @@ pub enum ServerGameMessageKind {
         player_profile: Box<player_profile>,
     },
     HitPlayer(PlayerHit),
+    // both victim and killer must be players
     KillPlayer(PlayerKill),
+
+    MatchTimeChanged {
+        match_time: u32,
+    },
+
+    RespawnTimeChanged {
+        respawn_time: u32,
+    },
+
+    PlayerKdStatsChanged {
+        player_id: u8,
+        kills: u32,
+        deaths: u32,
+    },
+
+    AffectDamageModel {
+        played_id: u8,
+        body_part_name: String,
+        hits_affects_type_enum: hit_affects_type_enum,
+        affect_event_type: affect_event_type_enum,
+    },
+
+    // Will crash on reconnect
+    // Will also crash when exiting manually
+    // No end game credits or anything
+    // Just exits
+    MatchFinished,
+
+    InitializeVictoryItems {
+        position: float3,
+    },
+
+    GameStatusChanged {
+        game_status: game_status,
+    },
+
+    // Crashes on empty slot : survarium::inventory::item_in_slot
+    // Crashes on weapon     : JUMP TO GARBAGE ADDRESS
+    // Should only work on `booby_trap_core`, which should be present
+    GameWorldObjectState {
+        player_id: u8,
+        profile_slot: profile_slot_enum,
+        survarium_booby_trap_state: u8,
+        position: float3,
+        angles: float3,
+    },
+    WorldSynchronizationRequest,
 }
 
 pub mod raw {
@@ -88,32 +138,32 @@ pub mod raw {
         match_server_connection_successful = 0x80, // changes connection_type to connected
         match_options_message_type         = 0x81, // [+] - survarium::network_client::on_match_packet_received
         server_player_input                = 0x82, //
-        kill_player                        = 0x83, //
-        spawn_player                       = 0x84, //
+        kill_player                        = 0x83, // [+]
+        spawn_player                       = 0x84, // [=]
         team_base_capture_progress         = 0x85, //
-        match_time_changed                 = 0x86, //
-        respawn_time_changed               = 0x87, //
-        player_kd_stats_changed            = 0x88, //
-        hit_player                         = 0x89, //
-        affect_damage_model                = 0x8A, //
-        sync_response                      = 0x8B, //
-        match_finished                     = 0x8C, //
-        server_bullet_added                = 0x8D, //
-        server_bullet_removed              = 0x8E, //
-        server_bullet_moved                = 0x8F, //
-        server_bullet_collided             = 0x90, //
-        player_visibility_changed          = 0x91, //
-        player_profile_message_type        = 0x92,
+        match_time_changed                 = 0x86, // [?] Should be sent each second, only UI, only from packets !!! NO, has some kind of callback
+        respawn_time_changed               = 0x87, // [?] Same thing
+        player_kd_stats_changed            = 0x88, // [+]
+        hit_player                         = 0x89, // [?]
+        affect_damage_model                = 0x8A, // !!!
+        sync_response                      = 0x8B, // [=] @TODO: Figure out that timer
+        match_finished                     = 0x8C, // [=]
+        server_bullet_added                = 0x8D, // -
+        server_bullet_removed              = 0x8E, // -
+        server_bullet_moved                = 0x8F, // -
+        server_bullet_collided             = 0x90, // -
+        player_visibility_changed          = 0x91, // [=]
+        player_profile_message_type        = 0x92, // [=] @TODO: Statemachines :3
         team_bases_message_type            = 0x93,
-        initialize_victory_items           = 0x94,
-        victory_item_take_or_put           = 0x95,
+        initialize_victory_items           = 0x94, // [-]
+        victory_item_take_or_put           = 0x95, // !!!
         trap_placed                        = 0x96,
         trap_removed                       = 0x97,
         trap_fired                         = 0x98,
         trap_disarmed                      = 0x99,
-        game_status_changed                = 0x9A,
-        match_wait_time_changed            = 0x9B,
-        game_world_object_state            = 0x9C,
+        game_status_changed                = 0x9A, // [-]
+        match_wait_time_changed            = 0x9B, // [-] @TODO: Seems like waiting_for_first_player and waiting_for_players wasn't used anywhere
+        game_world_object_state            = 0x9C, // [-]
         world_synchronization_request      = 0x9D,
         damage_model_state                 = 0x9E, // [+] hidden
         match_server_invalid_message_type  = 0xC0,
@@ -221,6 +271,15 @@ impl ServerGameMessageKind {
             Self::PlayerProfile { .. }        => match_server_message_types_enum::player_profile_message_type,
             Self::HitPlayer(..)               => match_server_message_types_enum::hit_player,
             Self::KillPlayer(..)              => match_server_message_types_enum::kill_player,
+            Self::MatchTimeChanged { .. }     => match_server_message_types_enum::match_time_changed,
+            Self::RespawnTimeChanged { .. }   => match_server_message_types_enum::respawn_time_changed,
+            Self::PlayerKdStatsChanged { .. } => match_server_message_types_enum::player_kd_stats_changed,
+            Self::AffectDamageModel { .. }    => match_server_message_types_enum::affect_damage_model,
+            Self::MatchFinished               => match_server_message_types_enum::match_finished,
+            Self::InitializeVictoryItems { .. } => match_server_message_types_enum::initialize_victory_items,
+            Self::GameStatusChanged { .. }    => match_server_message_types_enum::game_status_changed,
+            Self::GameWorldObjectState { .. } => match_server_message_types_enum::game_world_object_state,
+            Self::WorldSynchronizationRequest => match_server_message_types_enum::world_synchronization_request,
         }
     }
 }
@@ -401,6 +460,67 @@ impl Serialize for ServerGameMessageKind {
                 packet.write(kill.is_headshot);
                 packet.write(kill.item_dict_id);
             }
+
+            Self::MatchTimeChanged { match_time } => {
+                packet.write(match_time);
+            }
+
+            Self::RespawnTimeChanged { respawn_time } => {
+                packet.write(respawn_time);
+            }
+
+            Self::PlayerKdStatsChanged {
+                player_id,
+                kills,
+                deaths,
+            } => {
+                packet.write(player_id);
+                packet.write(kills);
+                packet.write(deaths);
+            }
+
+            Self::AffectDamageModel {
+                played_id,
+                body_part_name,
+                hits_affects_type_enum,
+                affect_event_type,
+            } => {
+                packet.write(played_id);
+                packet.write_str(&body_part_name);
+                packet.write(hits_affects_type_enum);
+                packet.write(affect_event_type);
+            }
+
+            Self::InitializeVictoryItems { position } => {
+                packet.write(0_u8); // team_1_points
+                packet.write(0_u8); // team_2_points
+                packet.write(1_u8); // maybe_battery_count
+                packet.write(0xFF_u8); // player_id
+                packet.write(0x0_u8); // item_id
+                packet.write(position);
+                packet.write(0_u8); // ??? maybe which batteries in which containers
+            }
+
+            Self::GameStatusChanged { game_status } => {
+                packet.write(game_status);
+            }
+
+            Self::GameWorldObjectState {
+                player_id,
+                profile_slot,
+                survarium_booby_trap_state,
+                position,
+                angles,
+            } => {
+                packet.write(player_id);
+                packet.write(profile_slot);
+                packet.write(survarium_booby_trap_state);
+                packet.write(position);
+                packet.write(angles);
+            }
+
+            Self::MatchFinished => {}
+            Self::WorldSynchronizationRequest => {}
         }
     }
 }

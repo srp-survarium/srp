@@ -335,6 +335,12 @@ impl MatchServer {
                     self.broadcast_to_match(match_id, ServerGameMessageKind::KillPlayer(kill));
                 }
             }
+
+            // The relay does not run the client's time synchronization.
+            ClientGameMessageKind::TimeSynchronizationRequest { dunno } => {
+                log::debug!("ignoring time synchronization request ({dunno}) from {from}");
+            }
+            ClientGameMessageKind::TimeSynchronizationConfirmation => {}
         }
     }
 
