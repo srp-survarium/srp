@@ -10,8 +10,14 @@ reconstructed in [vostok](https://github.com/srp-survarium/vostok).
 ```sh
 nix develop                     # pinned nightly Rust, OpenSSL, nasm
 cargo build --workspace
-cargo run -p login-server       # likewise lobby-server, match-server, browser-server
+cargo run -p srp                # login, browser, lobby and match in one process
+./scripts/dev-bootstrap.sh      # srp in tmux, plus a log window per server
 ```
+
+`srp` shares one session store between the servers and writes `logs/<server>.log`;
+`RUST_LOG` sets the level. The standalone `login-server`, `lobby-server`,
+`match-server` and `browser-server` binaries remain for isolated debugging,
+without a shared store.
 
 Point the game client at the login server: `survarium.exe -client=<host>:1234`.
 To host on another machine, see [docs/hosting.md](docs/hosting.md).
@@ -19,7 +25,8 @@ On Windows without Nix, see [docs/windows-setup.md](docs/windows-setup.md).
 
 ## Layout
 
-- `servers/` - `login-server`, `lobby-server`, `match-server`, `browser-server`.
+- `servers/` - `srp` (all servers in one process), `login-server`, `lobby-server`,
+  `match-server`, `browser-server`.
 - `crates/` - shared protocol and data code (`survarium`, `vostok`, `binary-config-parser`).
 - `scripts/` - tools: `nasm-decompiler` (builds and applies the `survarium.exe`
   patches in `resources/patches/`), `binary-config-cli`, `parse-journal-file`.

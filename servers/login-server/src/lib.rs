@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 #![expect(clippy::unused_io_amount)]
 
 use openssl::ssl::{Ssl, SslContext, SslFiletype, SslMethod};
@@ -142,9 +143,7 @@ fn handle_sign_in(store: Arc<SessionStore>, mut stream: TcpStream) {
 
             let password_len = buffer[0] as usize;
             let password = buffer[1..1 + password_len].to_vec();
-            let password = String::from_utf8(password).unwrap();
-
-            log::debug!("User password: {password}");
+            let _password = String::from_utf8(password).unwrap();
 
             let mut buffer = vec![];
             buffer
@@ -206,7 +205,5 @@ fn handle_sign_out(mut stream: TcpStream) {
 
     let password_len = buffer[0] as usize;
     let password = buffer[1..1 + password_len].to_vec();
-    let password = String::from_utf8(password).unwrap();
-
-    log::debug!("User password: {password}");
+    let _password = String::from_utf8(password).unwrap();
 }

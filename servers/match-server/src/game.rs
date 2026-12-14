@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 // Canned game content for the relay.
 //
-// SRP is a mock (see the repo CLAUDE.md): the match server does NOT simulate the
+// SRP is a mock (see the repo AGENTS.md): the match server does NOT simulate the
 // full game. It relays player updates between clients and translates each
 // lobby-selected profile into the runtime state the client needs to spawn.
 
