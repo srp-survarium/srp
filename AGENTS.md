@@ -15,3 +15,5 @@ See `README.md` for setup and `docs/hosting.md` for server configuration.
 - Record reverse-engineering findings in `docs/notes/`.
 - Start new files with `SPDX-License-Identifier: GPL-3.0-or-later`, followed by
   a blank line. Set `license.workspace = true` in new crates.
+- Client patches (`client-patches/`): the shipped executable, its PDB and target
+  disassembly are authoritative; see `docs/notes/client-hit-report.md`.
