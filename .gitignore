@@ -11,3 +11,7 @@ logs/
 
 # MSVC Windows builds of rustc generate these, which store debugging information
 *.pdb
+
+# Python tooling for the v0.21d client and local services
+__pycache__/
+*.py[cod]

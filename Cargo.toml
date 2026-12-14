@@ -9,6 +9,7 @@ members = [
   "servers/lobby-server",
   "servers/login-server",
   "servers/match-server",
+  "servers/match-server-021d",
   "servers/match-server-026",
   "servers/srp",
 
