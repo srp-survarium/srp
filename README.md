@@ -57,6 +57,15 @@ python3 servers/account-server/server.py serve
 Python 3.11+ and SQLite 3.38+ are sufficient; no packages or frontend build are
 needed. Game-version adapters and verified retail catalogs can be added later.
 
+## Other versions
+
+Two branches for other game versions are merged as history only, since they
+rework the 0.100b code in place:
+
+- 0.20e: lobby and match servers for the 0.20e client (`1b38af921`);
+- 0.29e: its decompiled engine functions laid out as a source tree
+  (`b555d8a73`), removed again with the rest of the decompiled code.
+
 ## License
 
 The project's own work is [GPL-3.0-or-later](LICENSE). Survarium and the Vostok
