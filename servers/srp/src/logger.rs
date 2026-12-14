@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 //! A `log` backend that fans records out to **one file per server** (plus
 //! stdout), so the unified process stays as inspectable as the old one-tab-per-
 //! server setup.
@@ -75,7 +76,8 @@ impl Log for FileLogger {
         let args = record.args();
 
         // stdout keeps a combined view (prefixed with the server) ...
-        println!("[{server}] [{level}] {args}");
+        // A closed output pipe must not panic inside the supervisor's logger.
+        let _ = writeln!(io::stdout().lock(), "[{server}] [{level}] {args}");
 
         // ... while each server's file holds only its own lines.
         if let Some(file) = self.files.get(server) {
