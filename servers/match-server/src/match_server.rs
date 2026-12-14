@@ -306,6 +306,7 @@ impl MatchServer {
                     return;
                 }
                 let player_id = peer.player_id;
+                game::log_player_position(player_id, &player_state);
                 let active_slot = game::active_weapon_slot(&peer.profile)
                     .unwrap_or(profile_slot_enum::weapon1_slot);
                 // Dumb relay: forward this player's movement to everyone else. The

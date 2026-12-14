@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#![feature(iter_intersperse)]
 
 #[cfg(windows)]
 mod dll;

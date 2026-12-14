@@ -7,10 +7,11 @@ use vostok::network_packet::Packet;
 pub const DEMO_AMMO_AMOUNT: u16 = 10_000;
 
 // Every item currently exposed by the 0.100b lobby's price, compatibility,
-// restriction, and quick-item tables.
-pub const DEMO_WEAPON_DICT_IDS: [u16; 11] = [12, 13, 14, 15, 16, 17, 18, 19, 55, 56, 64];
-pub const DEMO_AMMO_DICT_IDS: [u16; 11] = [7, 20, 22, 50, 51, 52, 53, 70, 71, 72, 73];
-pub const DEMO_GEAR_DICT_IDS: [u16; 25] = [
+// restriction, and quick-item tables, with the imported AKMN (74), SKS (76),
+// their 7.62x39 ammunition (75) and Duty exoskeleton (77-81).
+pub const DEMO_WEAPON_DICT_IDS: [u16; 13] = [12, 13, 14, 15, 16, 17, 18, 19, 55, 56, 64, 74, 76];
+pub const DEMO_AMMO_DICT_IDS: [u16; 12] = [7, 20, 22, 50, 51, 52, 53, 70, 71, 72, 73, 75];
+pub const DEMO_GEAR_DICT_IDS: [u16; 30] = [
     24, 35, 36, 37, 38, 39, // boots
     25, 40, 41, 42, // gloves
     28, 44, 45, 46, 47, // legs
@@ -18,6 +19,7 @@ pub const DEMO_GEAR_DICT_IDS: [u16; 25] = [
     43, // mask
     29, 31, 32, 33, 34, 48, // torso
     9, 49, // backpacks
+    77, 78, 79, 80, 81, // Duty exoskeleton: torso, pants, helmet, gloves, boots
 ];
 pub const DEMO_QUICK_ITEM_DICT_IDS: [u16; 6] = [65, 66, 67, 68, 54, 57];
 pub const DEMO_SCOPE_DICT_IDS: [u16; 1] = [69];
@@ -160,8 +162,9 @@ impl player_profile {
         packet.write(is_local);
 
         let profile_name = profile_name
-            .split_once(|&c| c == 0)
-            .map(|(name, _)| name)
+            .iter()
+            .position(|&c| c == 0)
+            .map(|end| &profile_name[..end])
             .unwrap_or(profile_name.as_ref());
         packet.write_slice::<u8, _, _>(profile_name);
 
@@ -297,6 +300,22 @@ impl player_profile {
             slots[quick_slot2] = a(66, 66, 100, 100); // bandages
             slots[quick_slot3] = a(67, 67, 100, 100); // medkit
             slots[quick_slot4] = a(68, 68, 100, 100); // traps
+
+            // A database with the imported items (resource-porter) can wear the
+            // Duty exoskeleton: set SRP_IMPORTED_ITEMS. A stock database cannot be
+            // handed imported dictionary IDs in a profile: the client dereferences
+            // the missing resource and dies with an access violation while the
+            // lobby is still sending the profile. Its five pieces leave mask and
+            // back empty.
+            if std::env::var_os("SRP_IMPORTED_ITEMS").is_some() {
+                slots[helmet_slot] = equipment(79);
+                slots[torso_slot]  = equipment(77);
+                slots[pants_slot]  = equipment(78);
+                slots[gloves_slot] = equipment(80);
+                slots[boots_slot]  = equipment(81);
+                slots[mask_slot]   = inventory_item_instance::default();
+                slots[back_slot]   = inventory_item_instance::default();
+            }
         };
 
         if !(3 < profile_name.len() && profile_name.len() < 30) {
