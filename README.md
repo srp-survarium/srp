@@ -10,9 +10,17 @@ reconstructed in [vostok](https://github.com/srp-survarium/vostok).
 ```sh
 nix develop                     # pinned nightly Rust, OpenSSL, nasm
 cargo build --workspace
-cargo run -p login-server       # likewise lobby-server, match-server, browser-server
+cargo run -p srp                # login, browser, lobby and match in one process
+./scripts/dev-bootstrap.sh      # srp in tmux, plus a log window per server
 ```
 
+`srp` shares one session store between the servers and writes `logs/<server>.log`;
+`RUST_LOG` sets the level. The standalone `login-server`, `lobby-server`,
+`match-server` and `browser-server` binaries remain for isolated debugging,
+without a shared store.
+
+Point the game client at the login server: `survarium.exe -client=<host>:1234`.
+To host on another machine, see [docs/hosting.md](docs/hosting.md).
 On Windows without Nix, see [docs/windows-setup.md](docs/windows-setup.md).
 
 For retail **0.26g0 build 2777**, use the separate
@@ -21,11 +29,26 @@ Its native lobby invitation and squad matchmaking flow is still unfinished.
 
 ## Layout
 
-- `servers/` - `login-server`, `lobby-server`, `match-server`, `browser-server`.
+- `servers/` - `srp` (all servers in one process), `login-server`, `lobby-server`,
+  `match-server`, `browser-server`.
 - `crates/` - shared protocol and data code (`survarium`, `vostok`, `binary-config-parser`).
 - `scripts/` - tools: `nasm-decompiler` (builds and applies the `survarium.exe`
   patches in `resources/patches/`), `binary-config-cli`, `parse-journal-file`.
 - `docs/notes/` - reverse-engineering notes.
+
+## Account database and website
+
+The [account service](servers/account-server/README.md) provides a version-neutral
+SQLite database, a private server API, and a static dark server guide with the
+community Discord link. It runs independently of the Rust game services:
+
+```sh
+python3 servers/account-server/server.py serve
+# http://127.0.0.1:8080
+```
+
+Python 3.11+ and SQLite 3.38+ are sufficient; no packages or frontend build are
+needed. Game-version adapters and verified retail catalogs can be added later.
 
 ## License
 

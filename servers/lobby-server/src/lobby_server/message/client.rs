@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 use survarium::player_profile::raw::profile_slot_enum;
 use vostok::network_client::NetworkRequest;
 use vostok::serde::{advance_buffer, advance_by, advance_padding};
@@ -135,14 +136,7 @@ pub mod raw {
         player_perks_changed  = 0x2,
     }
 
-    #[repr(u8)]
-    #[derive(bytemuck::CheckedBitPattern, bytemuck::NoUninit, Copy, Clone, Debug, PartialEq)]
-    pub enum faction_id {
-        scavengers      = 0x1,
-        black_market    = 0x2,
-        army            = 0x3,
-        fringe_settlers = 0x4,
-    }
+    pub use survarium::account::faction_id;
 
     #[repr(u8)]
     #[derive(bytemuck::CheckedBitPattern, bytemuck::NoUninit, Copy, Clone, Debug, PartialEq)]
@@ -442,7 +436,7 @@ mod test {
             3, 33, 6, 4,
             5, 33, 0, 0, 0, 0,
         ];
-        let buffer = &mut buffer.as_ref();
+        let buffer: &mut &[u8] = &mut buffer.as_ref();
 
         let msg_num_dejure = 8;
         let mut msg_num_defacto = 0;
