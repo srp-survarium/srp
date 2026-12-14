@@ -1,55 +1,21 @@
-#![feature(iter_intersperse)]
 // SPDX-License-Identifier: GPL-3.0-or-later
-#![feature(generic_atomic)]
 
-mod game;
-mod match_connection;
-mod message;
-mod sequence_number;
-mod utils;
+use std::sync::Arc;
 
-use std::sync::mpsc;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use crate::game::Game;
-use crate::match_connection::MatchConnection;
-use vostok::config;
+use session::SessionStore;
 
 fn main() {
+    env_logger::init();
+
+    // Standalone: restart on panic, mirroring the srp supervisor.
     loop {
-        println!("\n\nStarting a match server");
-        _ = std::panic::catch_unwind(run_match_server);
-    }
-}
-
-fn run_match_server() {
-    let (client_game_message_tx, client_game_message_rx) =
-        mpsc::channel::<message::ClientGameMessageKind>();
-    let (server_game_message_tx, server_game_message_rx) =
-        mpsc::channel::<message::ServerGameMessageKind>();
-
-    let mut connection: MatchConnection = MatchConnection::wait_for_game_start(
-        config::match_server::ADDRESS,
-        config::match_server::PORT,
-        client_game_message_tx,
-        server_game_message_rx,
-    );
-    let mut game: Game = Game::new(client_game_message_rx, server_game_message_tx);
-
-    const FRAMES_PER_SECOND: u64 = 120;
-    const FRAME_DURATION: Duration = Duration::from_millis(1000 / FRAMES_PER_SECOND);
-
-    loop {
-        let frame_start = Instant::now();
-
-        connection.read_incoming_packets();
-        game.tick();
-        connection.write_outgoing_packets();
-
-        let frame_end = Instant::now();
-
-        let frame_duration = frame_end - frame_start;
-        sleep(FRAME_DURATION.saturating_sub(frame_duration));
+        log::info!("Starting a match server");
+        let store = Arc::new(SessionStore::new());
+        match std::panic::catch_unwind(|| match_server::run(store)) {
+            Ok(Ok(())) => log::warn!("Match server exited; restarting"),
+            Ok(Err(error)) => log::error!("Match server failed: {error}; restarting"),
+            Err(_) => log::error!("Match server panicked; restarting"),
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
     }
 }

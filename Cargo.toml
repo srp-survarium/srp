@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/binary-config-parser",
+  "crates/session",
   "crates/survarium",
   "crates/vostok",
 
@@ -8,9 +9,11 @@ members = [
   "servers/lobby-server",
   "servers/login-server",
   "servers/match-server",
+  "servers/match-server-021d",
+  "servers/match-server-026",
+  "servers/srp",
 
   "scripts/binary-config-cli",      # Parser for binary config files
-  "scripts/build-engine-structure", # IDA helper for buidling directory structure based on C++ namespaces
   "scripts/nasm-decompiler",        # Patcher for `survarium.exe`
   "scripts/parse-journal-file",     # Parser for .journal files available in ~0.20 versions
 ]
@@ -38,6 +41,7 @@ openssl = "0.10"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["std"] }
 thiserror = "2.0.12"
+toml = { version = "1.1", default-features = false, features = ["parse", "serde", "std"] }
 
 actix-web = "4.10.2"
 env_logger = "0.10"
@@ -45,5 +49,6 @@ log = "0.4"
 sqlx = { version = "0.8", features = [ "runtime-tokio" ] }
 
 binary-config-parser = { path = "crates/binary-config-parser" }
+session = { path = "crates/session" }
 survarium = { path = "crates/survarium" }
 vostok = { path = "crates/vostok" }

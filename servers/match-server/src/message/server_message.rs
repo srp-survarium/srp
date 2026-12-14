@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 use survarium::player_input::{
     player, player_input, player_inventory_slot, player_stamina, player_state, weapon_core,
     weapon_core_state, weapon_state,
@@ -10,6 +11,7 @@ use vostok::serde::Serialize;
 
 use self::raw::*;
 use crate::message::raw::{low_level_message_type_enum, udp_match_packets_count_enum};
+use crate::message::{PlayerHit, PlayerKill};
 use crate::sequence_number::SN16;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -37,7 +39,6 @@ pub struct ServerGameMessage {
     pub game_message: ServerGameMessageKind,
 }
 
-#[expect(dead_code)]
 #[derive(Debug, PartialEq, Clone)]
 pub enum ServerGameMessageKind {
     ConnectionSuccessful,
@@ -61,19 +62,19 @@ pub enum ServerGameMessageKind {
         player_state: player_state,
         weapon_state: weapon_state,
     },
-    MatchTimeChanged {
-        match_time: u32,
-    },
     SyncResponse {
         is_connected_bitmask: u32,
     },
-    GameStatusChanged {
-        game_status: game_status,
+    PlayerVisibilityChanged {
+        player_id: u8,
+        is_visible: bool,
     },
 
     PlayerProfile {
         player_profile: Box<player_profile>,
     },
+    HitPlayer(PlayerHit),
+    KillPlayer(PlayerKill),
 }
 
 pub mod raw {
@@ -215,10 +216,11 @@ impl ServerGameMessageKind {
             Self::MatchOptions { .. }         => match_server_message_types_enum::match_options_message_type,
             Self::SpawnPlayer { .. }          => match_server_message_types_enum::spawn_player,
             Self::ServerPlayerInput { .. }    => match_server_message_types_enum::server_player_input,
-            Self::MatchTimeChanged { .. }     => match_server_message_types_enum::match_time_changed,
             Self::SyncResponse { .. }         => match_server_message_types_enum::sync_response,
-            Self::GameStatusChanged { .. }    => match_server_message_types_enum::game_status_changed,
+            Self::PlayerVisibilityChanged { .. } => match_server_message_types_enum::player_visibility_changed,
             Self::PlayerProfile { .. }        => match_server_message_types_enum::player_profile_message_type,
+            Self::HitPlayer(..)               => match_server_message_types_enum::hit_player,
+            Self::KillPlayer(..)              => match_server_message_types_enum::kill_player,
         }
     }
 }
@@ -347,24 +349,184 @@ impl Serialize for ServerGameMessageKind {
                 }
             }
 
-            Self::ServerPlayerInput { .. } => {
-                todo!()
+            // @NOTE: Best-effort layout. The client reads this via
+            // `process_player_action` -> `set_character_transform` + `time_warp`,
+            // keyed by `player_id`. We write the id followed by the three POD
+            // structs in field order. The exact wire layout (and whether the
+            // client expects `weapon_state` here, since the matching client
+            // message `client_player_update` carries `time_in_ms` instead) is not
+            // confirmed against the client — revisit if movement relay misbehaves.
+            Self::ServerPlayerInput {
+                player_id,
+                player_input,
+                player_state,
+                weapon_state,
+            } => {
+                packet.write(player_id);
+                packet.write(player_input);
+                packet.write(player_state);
+                packet.write(weapon_state);
             }
-            Self::MatchTimeChanged { match_time } => {
-                packet.write(match_time);
-            }
-
             Self::SyncResponse {
                 is_connected_bitmask,
             } => packet.write(is_connected_bitmask),
 
-            Self::GameStatusChanged { game_status } => {
-                packet.write(game_status);
+            Self::PlayerVisibilityChanged {
+                player_id,
+                is_visible,
+            } => {
+                packet.write(player_id);
+                packet.write(is_visible);
             }
 
             Self::PlayerProfile { player_profile } => {
                 player_profile.serialize_udp(packet);
             }
+
+            Self::HitPlayer(hit) => {
+                // The PDB types these reads as bool, but target
+                // `packet_reader::r<bool>` copies the raw byte without
+                // normalization. hit_info therefore retains IDs 0..19.
+                packet.write(hit.hit_initiator);
+                packet.write(hit.being_hit);
+                packet.write_str(&hit.body_part);
+                packet.write_str(&hit.damage_type);
+                packet.write(hit.amount);
+                packet.write(hit.armor_piercing);
+            }
+
+            Self::KillPlayer(kill) => {
+                packet.write(kill.victim_id);
+                packet.write(kill.killer_id);
+                packet.write(kill.is_headshot);
+                packet.write(kill.item_dict_id);
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use vostok::network_packet::UdpPacket;
+
+    #[test]
+    fn serializes_hit_player_for_the_stock_client() {
+        let message = ServerMessage {
+            remote_sequence_id: 1.into(),
+            local_sequence_id: 2.into(),
+            local_ack_bits: 0,
+            kind: ServerMessageKind::Messages(vec![ServerGameMessage {
+                order_id: 3.into(),
+                game_message: ServerGameMessageKind::HitPlayer(PlayerHit {
+                    hit_initiator: 0,
+                    being_hit: 1,
+                    body_part: "head".to_owned(),
+                    damage_type: "injury".to_owned(),
+                    amount: 50.0,
+                    armor_piercing: 0.25,
+                }),
+            }]),
+        };
+        let mut packet = UdpPacket::new();
+        message.serialize(&mut packet);
+
+        #[rustfmt::skip]
+        let expected: &[u8] = &[
+            1, 0, 2, 0, 0, 0,
+            0x89, 3, 0,
+            0,
+            1,
+            4, b'h', b'e', b'a', b'd',
+            6, b'i', b'n', b'j', b'u', b'r', b'y',
+            0, 0, 72, 66,
+            0, 0, 128, 62,
+        ];
+        assert_eq!(packet.get_message(), expected);
+    }
+
+    #[test]
+    fn serializes_full_u8_player_ids_preserved_by_the_target_client() {
+        let mut packet = UdpPacket::new();
+        ServerGameMessage {
+            order_id: 3.into(),
+            game_message: ServerGameMessageKind::HitPlayer(PlayerHit {
+                hit_initiator: 18,
+                being_hit: 19,
+                body_part: "head".to_owned(),
+                damage_type: "injury".to_owned(),
+                amount: 25.0,
+                armor_piercing: 0.0,
+            }),
+        }
+        .serialize(&mut packet);
+
+        assert_eq!(&packet.get_message()[3..5], &[18, 19]);
+    }
+
+    #[test]
+    fn serializes_kill_player_for_the_stock_client() {
+        let message = ServerMessage {
+            remote_sequence_id: 1.into(),
+            local_sequence_id: 2.into(),
+            local_ack_bits: 0,
+            kind: ServerMessageKind::Messages(vec![ServerGameMessage {
+                order_id: 3.into(),
+                game_message: ServerGameMessageKind::KillPlayer(PlayerKill {
+                    victim_id: 1,
+                    killer_id: 0,
+                    is_headshot: true,
+                    item_dict_id: 13,
+                }),
+            }]),
+        };
+        let mut packet = UdpPacket::new();
+        message.serialize(&mut packet);
+
+        #[rustfmt::skip]
+        let expected: &[u8] = &[
+            1, 0, 2, 0, 0, 0,
+            0x83, 3, 0,
+            1, 0, 1,
+            13, 0, 0, 0,
+        ];
+        assert_eq!(packet.get_message(), expected);
+    }
+
+    #[test]
+    fn serializes_player_visibility_for_drop_in_and_out() {
+        let mut packet = UdpPacket::new();
+        ServerGameMessage {
+            order_id: 3.into(),
+            game_message: ServerGameMessageKind::PlayerVisibilityChanged {
+                player_id: 7,
+                is_visible: false,
+            },
+        }
+        .serialize(&mut packet);
+
+        assert_eq!(packet.get_message(), &[0x91, 3, 0, 7, 0]);
+    }
+
+    #[test]
+    fn spawn_player_contains_all_selected_ammo_slot_amounts() {
+        let mut packet = UdpPacket::new();
+        let profile =
+            survarium::player_profile::raw::player_profile::new_dummy(1, 0, "demo_player");
+        ServerGameMessageKind::SpawnPlayer {
+            player_id: 0,
+            player: crate::game::spawn_content(0, &profile),
+        }
+        .serialize(&mut packet);
+
+        assert!(
+            packet
+                .get_message()
+                .windows(2)
+                .filter(|window| *window == 10_000_u16.to_le_bytes())
+                .count()
+                >= 4,
+            "spawn state must contain all four selected large ammo stacks"
+        );
     }
 }

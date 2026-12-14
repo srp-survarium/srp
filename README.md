@@ -1,48 +1,65 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # SRP - Survarium Restoration Project
 
-### Prerequisites
+Replacement servers for Survarium (v0.100b): login, lobby, match and server
+browser, with the tools to inspect and patch the game. The engine itself is
+reconstructed in [vostok](https://github.com/srp-survarium/vostok).
 
-1. `rustc`
-    * Install nightly version from `rustup`: `rustup default nightly`
+Experimental **v0.21d** support is available separately: a local match server
+and native client Matches menu. Start with the
+[current status and review guide](docs/v021d/PR-STATUS.txt), then the
+[server launch instructions](servers/match-server-021d/README.txt) and
+[client build/install instructions](client/021d/README.md).
+This server coordinates client simulations; it does not run game physics.
 
-2. `openssl`
-    * Install newest version from here: https://openssl-library.org/source/
-    * Set environment variables so that `rust` could find it:
-    ```
-    # For example in `$PROFILE` for PS.
-    # Requires: `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser` to be executed with administrator privileges
+## Quickstart
 
-    $env:OPENSSL_DIR     = "C:\Program Files\OpenSSL-Win64";
-    $env:OPENSSL_STATIC  = "true";
-    $env:OPENSSL_LIB_DIR = 'C:\Program Files\OpenSSL-Win64\lib\VC\x64\MD';
-    ```
+```sh
+nix develop                     # pinned nightly Rust, OpenSSL, nasm
+cargo build --workspace
+cargo run -p srp                # login, browser, lobby and match in one process
+./scripts/dev-bootstrap.sh      # srp in tmux, plus a log window per server
+```
 
-3. Highly recommended to set global environment variables:
-    * `GHIDRA_HOME` - Path to installed Ghidra
-    * `IDA_HOME` - Path to installed IDA
-    * `SURVARIUM_BIN` - Path to installed survarium.exe
-    * Otherwise default paths will be used (matching my machine).
+`srp` shares one session store between the servers and writes `logs/<server>.log`;
+`RUST_LOG` sets the level. The standalone `login-server`, `lobby-server`,
+`match-server` and `browser-server` binaries remain for isolated debugging,
+without a shared store.
+
+Point the game client at the login server: `survarium.exe -client=<host>:1234`.
+To host on another machine, see [docs/hosting.md](docs/hosting.md).
+On Windows without Nix, see [docs/windows-setup.md](docs/windows-setup.md).
+
+For retail **0.26g0 build 2777**, use the separate
+[development match server and client guide](servers/match-server-026/README.md).
+Its native lobby invitation and squad matchmaking flow is still unfinished.
+
+## Layout
+
+- `servers/` - `srp` (all servers in one process), `login-server`, `lobby-server`,
+  `match-server`, `browser-server`.
+- `crates/` - shared protocol and data code (`survarium`, `vostok`, `binary-config-parser`).
+- `scripts/` - tools: `nasm-decompiler` (builds and applies the `survarium.exe`
+  patches in `resources/patches/`), `binary-config-cli`, `parse-journal-file`.
+- `docs/notes/` - reverse-engineering notes.
+
+## Account database and website
+
+The [account service](servers/account-server/README.md) provides a version-neutral
+SQLite database, a private server API, and a static dark server guide with the
+community Discord link. It runs independently of the Rust game services:
+
+```sh
+python3 servers/account-server/server.py serve
+# http://127.0.0.1:8080
+```
+
+Python 3.11+ and SQLite 3.38+ are sufficient; no packages or frontend build are
+needed. Game-version adapters and verified retail catalogs can be added later.
 
 ## License
 
-The server implementations, Rust crates, tooling, patches, and documentation
-contributed by this project are licensed under the
-[GNU General Public License, version 3 or later](LICENSE), to the extent the
-contributors can do so. Project source files carry a one-line
-`SPDX-License-Identifier: GPL-3.0-or-later` tag, following the
-[Vostok project](https://github.com/srp-survarium/vostok).
-
-Survarium and the Vostok Engine remain the property of their rights holders.
-The GPL covers only the contributors' work; it does not grant rights to the
-original game code, assets, or other third-party material. In particular, the
-shipped samples in `resources/binary-config-examples/`, the original instruction
-listings in `resources/patches/*_og.asm`, the recorded `.journal` file in
-`scripts/parse-journal-file/`, and the shipped certificates and keys in `certs/`
-are not covered by this license. Reconstructed declarations and instruction
-listings within project notes and patches retain their underlying rights; the
-SPDX tags apply only to the contributors' work.
-
-Third-party dependencies retain their own licenses. Locally supplied game
-binaries and assets, and build outputs that incorporate them, are not covered
-by this license.
+The project's own work is [GPL-3.0-or-later](LICENSE). Survarium and the Vostok
+Engine remain their rights holders' property; game files used for development
+(the lobby `skills_tree.bin` sample, the server certificates in `certs/`, the
+original listings in `resources/patches/*_og.asm`) are not covered by the GPL.
