@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["rlib", "cdylib"]
 
 [lints]
 workspace = true
@@ -15,11 +15,15 @@ default = []
 
 [dependencies]
 bytemuck = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
 
+session = { workspace = true }
 survarium = { workspace = true }
 vostok = { workspace = true }
 
-[dependencies.windows]
+# The Windows DLL build (src/dll.rs, docs/notes/match-server-dll.md).
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.61"
 features = [
     "Win32_Security",

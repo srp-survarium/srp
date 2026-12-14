@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 use survarium::player_input::{player_input, player_state};
 use vostok::network_client::NetworkRequest;
 use vostok::serde::advance_buffer;
 use vostok::serde::{Deserialize, DeserializeError};
 
 use crate::message::raw::{low_level_message_type_enum, udp_match_packets_count_enum};
+use crate::message::{CLIENT_PLAYER_HIT_VERSION, MAX_HIT_STRING_LENGTH, PlayerHit};
 use crate::sequence_number::SN16;
 
 use self::raw::*;
@@ -50,6 +52,7 @@ pub enum ClientGameMessageKind {
     },
     TimeSynchronizationConfirmation,
     TeamBasesInitializeInfo,
+    ClientPlayerHit(PlayerHit),
 }
 
 const _: () = assert!(
@@ -78,6 +81,7 @@ pub mod raw {
         team_bases_initialize_info         = 0x48, // !!!!
         force_finish_match                 = 0x49,
         world_synchronization_confirmation = 0x4A, // 74
+        client_player_hit                  = 0x4B, // SRP synthetic message
         match_client_invalid_message_type  = 0x7F,
     }
 }
@@ -122,29 +126,36 @@ impl ClientMessageKind {
                 Self::Messages(vec![message])
             }
             udp_match_packets_count_enum::multiple_packets => {
-                let mut messages = vec![];
-                let message_len = advance_buffer::<u8>(out_buffer)? as usize;
+                let mut message_len = advance_buffer::<u8>(out_buffer)? as usize;
                 if let Ok(msg_type) = advance_buffer::<low_level_message_type_enum>(out_buffer) {
-                    Self::Low(msg_type)
-                } else {
-                    let message =
-                        ClientGameMessage::parse(&mut out_buffer[0..message_len].as_ref())?;
-                    messages.push(message);
-                    *out_buffer = out_buffer[message_len..].as_ref();
+                    return Ok(Self::Low(msg_type));
+                }
 
-                    loop {
-                        if out_buffer.is_empty() {
-                            break;
-                        }
-                        let message_len = advance_buffer::<u8>(out_buffer)? as usize;
-                        let message =
-                            ClientGameMessage::parse(&mut out_buffer[0..message_len].as_ref())?;
-                        messages.push(message);
-                        *out_buffer = out_buffer[message_len..].as_ref();
+                // One or more length-prefixed game messages. Parse the ones the
+                // relay understands and *skip* the rest (time sync, suicide,
+                // combat, ...) by their length, so a single unhandled message
+                // doesn't drop the whole packet — and with it any movement updates
+                // batched alongside it.
+                let mut messages = vec![];
+                loop {
+                    if message_len > out_buffer.len() {
+                        // Bogus length from a remote peer: bail instead of panicking.
+                        return Err(DeserializeError::incorrect_input());
                     }
 
-                    Self::Messages(messages)
+                    match ClientGameMessage::parse(&mut &out_buffer[0..message_len]) {
+                        Ok(message) => messages.push(message),
+                        Err(error) => log::debug!("skipping unhandled match message: {error}"),
+                    }
+                    *out_buffer = out_buffer[message_len..].as_ref();
+
+                    if out_buffer.is_empty() {
+                        break;
+                    }
+                    message_len = advance_buffer::<u8>(out_buffer)? as usize;
                 }
+
+                Self::Messages(messages)
             }
         };
         Ok(kind)
@@ -196,6 +207,42 @@ impl ClientGameMessageKind {
             match_client_message_types_enum::team_bases_initialize_info => {
                 Self::TeamBasesInitializeInfo
             }
+            match_client_message_types_enum::client_player_hit => {
+                let version = advance_buffer::<u8>(out_buffer)?;
+                if version != CLIENT_PLAYER_HIT_VERSION {
+                    return Err(DeserializeError::incorrect_input_from(format!(
+                        "unsupported client player hit version {version}"
+                    )));
+                }
+
+                let hit_initiator = advance_buffer::<u8>(out_buffer)?;
+                let being_hit = advance_buffer::<u8>(out_buffer)?;
+                let body_part = advance_string(out_buffer)?;
+                let damage_type = advance_string(out_buffer)?;
+                let amount = advance_buffer::<f32>(out_buffer)?;
+                let armor_piercing = advance_buffer::<f32>(out_buffer)?;
+
+                if body_part.is_empty()
+                    || damage_type.is_empty()
+                    || !amount.is_finite()
+                    || amount <= 0.0
+                    || !armor_piercing.is_finite()
+                    || armor_piercing < 0.0
+                {
+                    return Err(DeserializeError::incorrect_input_from(
+                        "invalid client player hit payload",
+                    ));
+                }
+
+                Self::ClientPlayerHit(PlayerHit {
+                    hit_initiator,
+                    being_hit,
+                    body_part,
+                    damage_type,
+                    amount,
+                    armor_piercing,
+                })
+            }
             _ => return Err(DeserializeError::UnknownMessageType(msg_type as u8)),
         };
         Ok(msg)
@@ -213,8 +260,24 @@ impl ClientGameMessageKind {
             Self::TimeSynchronizationRequest { .. }      => match_client_message_types_enum::time_synchronization_request,
             Self::TimeSynchronizationConfirmation { .. } => match_client_message_types_enum::time_synchronization_confirmation,
             Self::TeamBasesInitializeInfo { .. }         => match_client_message_types_enum::team_bases_initialize_info,
+            Self::ClientPlayerHit(..)                    => match_client_message_types_enum::client_player_hit,
         }
     }
+}
+
+fn advance_string(out_buffer: &mut &[u8]) -> Result<String, DeserializeError> {
+    let length = advance_buffer::<u8>(out_buffer)? as usize;
+    if length > MAX_HIT_STRING_LENGTH || out_buffer.len() < length {
+        return Err(DeserializeError::incorrect_input_from(format!(
+            "invalid hit string length {length}"
+        )));
+    }
+
+    let (value, remaining) = out_buffer.split_at(length);
+    *out_buffer = remaining;
+    let value = std::str::from_utf8(value)
+        .map_err(|error| DeserializeError::incorrect_input_from(error))?;
+    Ok(value.to_owned())
 }
 
 #[cfg(test)]
@@ -278,7 +341,100 @@ mod test {
     }
 
     #[test]
-    fn fails_to_parse_new_message_types() {
+    fn skips_unhandled_messages_but_keeps_movement() {
+        // A `client_player_update` (0x43, len 47) followed by a
+        // `time_synchronization_request` (0x45, len 5) the relay doesn't handle.
+        // The movement update must survive; the unhandled one is skipped.
+        #[rustfmt::skip]
+        let buffer: &[u8] = &[
+            1, 0, 0, 0, 1, 0, // header: local 1, remote 0, multiple packets
+            // client_player_update
+            47, 67, 81, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 210, 112, 50, 39, 128, 155, 196, 59, 231, 52, 1, 167, 218, 15, 73, 192, 0, 0, 0, 0, 247, 57, 0, 0,
+            // time_synchronization_request (len 5: type + order_id + 2 body bytes)
+            5, 69, 0, 0, 7, 7,
+        ];
+
+        let message = ClientMessage::deserialize(&mut buffer.as_ref()).unwrap();
+        let ClientMessageKind::Messages(messages) = message.kind else {
+            panic!("expected game messages");
+        };
+        assert_eq!(messages.len(), 1, "only the movement update should survive");
+        assert!(matches!(
+            messages[0].game_message,
+            ClientGameMessageKind::ClientPlayerUpdate { .. }
+        ));
+    }
+
+    #[test]
+    fn parses_synthetic_client_player_hit() {
+        #[rustfmt::skip]
+        let buffer: &[u8] = &[
+            1, 0, 0, 0, 0, 0,
+            0x4B, 2, 0,
+            1,
+            0,
+            1,
+            4, b'h', b'e', b'a', b'd',
+            6, b'i', b'n', b'j', b'u', b'r', b'y',
+            0, 0, 72, 66,
+            0, 0, 128, 62,
+        ];
+
+        let message = ClientMessage::deserialize(&mut buffer.as_ref()).unwrap();
+        assert_eq!(
+            message,
+            ClientMessage {
+                local_sequence_id: 1.into(),
+                remote_sequence_id: 0.into(),
+                remote_ack_bits: 0x8000,
+                kind: ClientMessageKind::Messages(vec![ClientGameMessage {
+                    order_id: 2.into(),
+                    game_message: ClientGameMessageKind::ClientPlayerHit(PlayerHit {
+                        hit_initiator: 0,
+                        being_hit: 1,
+                        body_part: "head".to_owned(),
+                        damage_type: "injury".to_owned(),
+                        amount: 50.0,
+                        armor_piercing: 0.25,
+                    }),
+                }]),
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_synthetic_client_player_hit() {
+        #[rustfmt::skip]
+        let wrong_version: &[u8] = &[
+            1, 0, 0, 0, 0, 0,
+            0x4B, 2, 0,
+            2,
+            0,
+            1,
+            4, b'h', b'e', b'a', b'd',
+            6, b'i', b'n', b'j', b'u', b'r', b'y',
+            0, 0, 72, 66,
+            0, 0, 128, 62,
+        ];
+        assert!(ClientMessage::deserialize(&mut wrong_version.as_ref()).is_err());
+
+        #[rustfmt::skip]
+        let non_finite_damage: &[u8] = &[
+            1, 0, 0, 0, 0, 0,
+            0x4B, 2, 0,
+            1,
+            0,
+            1,
+            4, b'h', b'e', b'a', b'd',
+            6, b'i', b'n', b'j', b'u', b'r', b'y',
+            0, 0, 128, 127,
+            0, 0, 128, 62,
+        ];
+        assert!(ClientMessage::deserialize(&mut non_finite_damage.as_ref()).is_err());
+    }
+
+    #[test]
+    fn parses_captured_movement_and_match_join() {
         #[rustfmt::skip]
         let buffer: &[u8] = &[
             186, 2,
@@ -293,7 +449,22 @@ mod test {
             3, 66, 53, 1
         ];
 
-        let message = ClientMessage::deserialize(&mut buffer.as_ref()).unwrap_err();
-        assert!(matches!(message, DeserializeError::UnknownMessageType(_)));
+        let message = ClientMessage::deserialize(&mut buffer.as_ref()).unwrap();
+        let ClientMessageKind::Messages(messages) = message.kind else {
+            panic!("expected game messages");
+        };
+        assert_eq!(messages.len(), 7);
+        assert!(messages[..5].iter().all(|message| matches!(
+            message.game_message,
+            ClientGameMessageKind::ClientPlayerUpdate { .. }
+        )));
+        assert!(matches!(
+            messages[5].game_message,
+            ClientGameMessageKind::TeamBasesInitializeInfo
+        ));
+        assert!(matches!(
+            messages[6].game_message,
+            ClientGameMessageKind::JoinMatch
+        ));
     }
 }

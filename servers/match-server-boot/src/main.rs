@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Loads the match server DLL (see docs/notes/match-server-dll.md).
+
+#[cfg(windows)]
 fn main() {
     unsafe { boot_server() }
 }
 
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("match-server-boot runs on Windows only");
+}
+
+#[cfg(windows)]
 #[inline(never)]
 #[expect(unsafe_op_in_unsafe_fn)]
 unsafe fn boot_server() {
